@@ -3,7 +3,6 @@ import {
     Grid,
     ImageList,
     ImageListItem,
-    ImageListItemBar,
     Skeleton,
     Stack,
     Typography,
@@ -26,7 +25,6 @@ import PageActionsBar from '@/common/components/pageActionsBar';
 import ConfirmDialog from '@/common/components/confirmDialog';
 import DataNotFound from '@/common/components/dataNotFound';
 import AuthenticatedImage from '@/common/components/authenticatedImage';
-import { getReadablyFileSize } from '@/common/utils/files/fileSize.helpers';
 import { getDefaultImageFileUrl } from '@/assets/endpoints/api/frame';
 import { DialogAction } from '@/types';
 import PictureUploadDialog from '@/main/pictureUpload/uploadDialog';
@@ -124,11 +122,6 @@ const DefaultImages: React.FC = () => {
                                             url={getDefaultImageFileUrl(image.name)}
                                             alt={`Standardbild ${index + 1}`}
                                             style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 8 }}
-                                        />
-                                        <ImageListItemBar
-                                            sx={{ borderBottomLeftRadius: 8, borderBottomRightRadius: 8 }}
-                                            title={`Bild ${index + 1}`}
-                                            subtitle={image.width > 0 ? `${image.width} × ${image.height} · ${getReadablyFileSize(image.sizeBytes)}` : undefined}
                                         />
                                     </ImageListItem>
                                 ))}
