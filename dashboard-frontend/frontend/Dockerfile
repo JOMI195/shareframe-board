@@ -1,4 +1,4 @@
-FROM node:24.2.0-alpine
+FROM node:24.23.0-alpine
 
 WORKDIR /app/frontend
 
