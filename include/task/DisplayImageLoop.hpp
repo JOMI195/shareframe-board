@@ -67,6 +67,16 @@ private:
         std::string sender;
     };
 
+    /// The signs and badges drawn over the picture.
+    struct Overlay
+    {
+        bool offline = false;
+        bool sender = false;
+        /// End hour of the night being held, which the night badge names.
+        std::optional<int> nightEnd;
+        bool operator==(const Overlay&) const = default;
+    };
+
     /// One pass of the loop: looks at what there is to show and runs the matching phase.
     void _step(const std::stop_token& st);
     void _pause(const std::stop_token& st);
@@ -80,9 +90,13 @@ private:
     /// The frame with its badges; empty when the picture can't be read. `newNoteSpot` moves a
     /// sample's note, else it stays where the panel has it.
     [[nodiscard]] std::vector<uint8_t> _render(const Frame& frame, bool newNoteSpot);
+    /// Call under lock.
+    [[nodiscard]] Overlay _overlayFor(const Frame& frame) const;
     /// Keeps the frame up until the armed change is due or something ends its turn. Repaints
-    /// it once the refresh interval allows if the daily clear wiped it or the Wi-Fi sign came
-    /// or went before then; the sign alone is a partial refresh.
+    /// it once the refresh interval allows if the daily clear wiped it or a sign or badge came,
+    /// went or changed before then; those alone are a partial refresh. A night hold starting
+    /// meanwhile keeps the frame up until the night ends; one called off goes back to the
+    /// regular interval.
     void _hold(const std::stop_token& st, const Frame& frame);
     /// Call under lock.
     [[nodiscard]] bool _endsHold(slideshow::Content held) const;
@@ -95,9 +109,9 @@ private:
     /// The id asked for via show-now if it is still in `images`, else the regular next one.
     [[nodiscard]] int64_t _takeNext(const std::vector<Image>& images);
     void _onUpdateInterval(const UpdateDisplayIntervalEvent& evt) const;
-    void _onUpdateNightMode(const UpdateNightModeEvent& evt) const;
+    void _onUpdateNightMode(const UpdateNightModeEvent& evt);
     void _onUpdatePlaybackOrder(const UpdatePlaybackOrderEvent& evt) const;
-    void _onUpdateCustomization(const UpdateCustomizationEvent& evt) const;
+    void _onUpdateCustomization(const UpdateCustomizationEvent& evt);
     [[nodiscard]] int64_t _pickNext(const std::vector<Image>& images);
     void _onSetSlideshowActive(const SetSlideshowActiveEvent& evt);
     [[nodiscard]] std::vector<std::filesystem::path> _loadDefaultImages() const;
@@ -119,8 +133,8 @@ private:
     std::mt19937 noteRng_{std::random_device{}()};
     std::optional<panel_text::Rect> lastNote_;
     bool offline_ = false;
-    /// Whether the frame on the panel carries the Wi-Fi sign. Loop thread only.
-    bool paintedOffline_ = false;
+    /// What the frame on the panel carries. Under mtx_.
+    Overlay painted_;
     // steady_clock ms at which the next image change is due; 0 = none scheduled.
     std::atomic<int64_t> nextChangeAtMs_{0};
     std::atomic<bool> ready_{false};

@@ -303,12 +303,19 @@ TEST_F(DisplayImageLoopTest, SamplesCarryTheNoImagesNoteAtANewSpotEachTime)
     ASSERT_LT(first.x0, first.x1) << "sample shown without the note";
     EXPECT_GE(first.x0, panel_text::SAFE_AREA.x0);
     EXPECT_LE(first.y1, panel_text::SAFE_AREA.y1);
+    const auto clearOfNightBadge = [](const panel_text::Rect& r)
+    {
+        const auto night = panel_badge::area(panel_badge::Corner::BottomRight);
+        return r.x1 <= night.x0 || night.x1 <= r.x0 || r.y1 <= night.y0 || night.y1 <= r.y0;
+    };
+    EXPECT_TRUE(clearOfNightBadge(first));
 
     bus.publish<Topic::SKIP_IMAGE>({});
     ASSERT_TRUE(waitFor([&] { return seq() >= 2; }));
     loop.stop();
     const auto second = noteBounds();
     ASSERT_LT(second.x0, second.x1);
+    EXPECT_TRUE(clearOfNightBadge(second));
     EXPECT_TRUE(second.x1 <= first.x0 || first.x1 <= second.x0 || second.y1 <= first.y0 || first.y1 <= second.y0)
         << "note stayed in place";
 }
@@ -466,4 +473,114 @@ TEST_F(DisplayImageLoopTest, TheWifiSignWaitsForTheNextPictureWhenThatComesFirst
     EXPECT_EQ(panel().value("refresh", ""), "full");
     EXPECT_EQ(metrics.get("epd_partial_refresh_total"), 0);
     EXPECT_EQ(shownBuffer(), withWifiOff(shownBuffer())) << "the new picture has the sign";
+}
+
+namespace
+{
+std::vector<uint8_t> withBadge(std::vector<uint8_t> buffer, const AppConfig& cfg, const std::string& text,
+                               const panel_badge::Corner corner)
+{
+    panel_badge::draw(buffer, cfg.display.boldFontPath, text, corner);
+    return buffer;
+}
+}
+
+TEST_F(DisplayImageLoopTest, TogglingTheSenderOnlyRefreshesItsBadge)
+{
+    cfg.display.boldFontPath = std::string(SHAREFRAME_ASSETS_DIR) + "/font/DejaVuSans-Bold.ttf";
+    settings.setShowSender(false);
+    const auto picture = db.dir() / "user.jpg";
+    std::filesystem::copy_file(std::string(SHAREFRAME_ASSETS_DIR) + "/image/default/sample_2.jpg", picture);
+    repo.save({42, "alice", picture, std::time(nullptr) + 3600});
+    start();
+    ASSERT_TRUE(waitFor([&] { return source() == picture.string(); }));
+    const auto shown = seq();
+    const auto plain = PhotoRenderer::render(picture);
+
+    bus.publish<Topic::UPDATE_CUSTOMIZATION>({true});
+    ASSERT_TRUE(waitFor([&] { return seq() == shown + 1; }));
+    EXPECT_EQ(panel().value("refresh", ""), "partial");
+    EXPECT_EQ(shownBuffer(), withBadge(plain, cfg, "alice", panel_badge::Corner::TopRight));
+
+    bus.publish<Topic::UPDATE_CUSTOMIZATION>({false});
+    ASSERT_TRUE(waitFor([&] { return seq() == shown + 2; }));
+    EXPECT_EQ(panel().value("refresh", ""), "partial");
+    EXPECT_EQ(shownBuffer(), plain);
+}
+
+TEST_F(DisplayImageLoopTest, TheSenderSettingLeavesASampleAlone)
+{
+    settings.setShowSender(false);
+    start();
+    ASSERT_TRUE(waitFor([&] { return seq() >= 1; }));
+    const auto shown = seq();
+
+    bus.publish<Topic::UPDATE_CUSTOMIZATION>({true});
+    ASSERT_TRUE(waitFor([&] { return settings.isShowSender(); }));
+    std::this_thread::sleep_for(300ms);
+    EXPECT_EQ(seq(), shown);
+}
+
+TEST_F(DisplayImageLoopTest, ANightHoldBadgesTheHeldPictureAndKeepsItUntilMorning)
+{
+    cfg.display.boldFontPath = std::string(SHAREFRAME_ASSETS_DIR) + "/font/DejaVuSans-Bold.ttf";
+    settings.setDisplayInterval(600);
+    const auto picture = db.dir() / "user.jpg";
+    std::filesystem::copy_file(std::string(SHAREFRAME_ASSETS_DIR) + "/image/default/sample_2.jpg", picture);
+    repo.save({42, "alice", picture, std::time(nullptr) + 3600});
+    settings.setShowSender(false);
+    start();
+    ASSERT_TRUE(waitFor([&] { return source() == picture.string(); }));
+    const auto shown = seq();
+    const auto plain = PhotoRenderer::render(picture);
+
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_r(&now, &local);
+    const int endHour = (local.tm_hour + 2) % 24;
+    bus.publish<Topic::UPDATE_NIGHT_MODE>({true, local.tm_hour, endHour, 3600, NightStyle::Hold});
+    ASSERT_TRUE(waitFor([&] { return seq() == shown + 1; }));
+    EXPECT_EQ(panel().value("refresh", ""), "partial");
+    EXPECT_EQ(source(), picture.string());
+    EXPECT_EQ(shownBuffer(), withBadge(plain, cfg, panel_badge::nightText(endHour), panel_badge::Corner::BottomRight));
+    EXPECT_GT(loop.secondsUntilNext(), 3600) << "the picture still changes on the day interval";
+
+    const int laterEnd = (endHour + 1) % 24;
+    bus.publish<Topic::UPDATE_NIGHT_MODE>({true, local.tm_hour, laterEnd, 3600, NightStyle::Hold});
+    ASSERT_TRUE(waitFor([&] { return seq() == shown + 2; }));
+    EXPECT_EQ(panel().value("refresh", ""), "partial");
+    const auto badged = withBadge(plain, cfg, panel_badge::nightText(laterEnd), panel_badge::Corner::BottomRight);
+    EXPECT_EQ(shownBuffer(), badged);
+
+    display.clear();
+    bus.publish<Topic::SCHEDULED_CLEAR>({});
+    ASSERT_TRUE(waitFor([&] { return !cleared() && seq() > shown + 2; }));
+    EXPECT_EQ(panel().value("refresh", ""), "full") << "the daily clear leaves no ghost of a partial refresh";
+    EXPECT_EQ(shownBuffer(), badged);
+}
+
+TEST_F(DisplayImageLoopTest, CallingOffANightHoldRemovesTheBadgeAndResumesTheInterval)
+{
+    cfg.display.boldFontPath = std::string(SHAREFRAME_ASSETS_DIR) + "/font/DejaVuSans-Bold.ttf";
+    settings.setDisplayInterval(1);
+    settings.setShowSender(false);
+    const auto picture = db.dir() / "user.jpg";
+    std::filesystem::copy_file(std::string(SHAREFRAME_ASSETS_DIR) + "/image/default/sample_2.jpg", picture);
+    repo.save({42, "alice", picture, std::time(nullptr) + 3600});
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_r(&now, &local);
+    settings.setNightMode(true, local.tm_hour, (local.tm_hour + 2) % 24, 3600, NightStyle::Hold);
+    start();
+    ASSERT_TRUE(waitFor([&] { return source() == picture.string(); }));
+    const auto shown = seq();
+    std::this_thread::sleep_for(1500ms);
+    ASSERT_EQ(seq(), shown) << "held past the day interval";
+
+    bus.publish<Topic::UPDATE_NIGHT_MODE>({false, local.tm_hour, (local.tm_hour + 2) % 24, 3600, NightStyle::Hold});
+    ASSERT_TRUE(waitFor([&] { return seq() == shown + 1; }));
+    EXPECT_EQ(panel().value("refresh", ""), "partial");
+    EXPECT_EQ(shownBuffer(), PhotoRenderer::render(picture));
+    EXPECT_TRUE(waitFor([&] { return seq() == shown + 2; }, 3000ms)) << "still held until the old night end";
+    EXPECT_EQ(panel().value("refresh", ""), "full");
 }

@@ -37,6 +37,9 @@ public:
     /// Seconds until the panel next pauses for the night or resumes, -1 when pausing is off.
     [[nodiscard]] int secsUntilNightBlankChange() const;
 
+    /// Seconds until the panel next starts holding for the night, -1 when holding is off or already on.
+    [[nodiscard]] int secsUntilNightHoldStart() const;
+
     /// Interval to use right now: the night one clamped to the end of the
     /// window while inside it (the whole rest of it when holding), the day one otherwise.
     [[nodiscard]] int getEffectiveInterval() const;
