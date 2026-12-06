@@ -349,6 +349,7 @@ void DisplayImageLoop::_hold(const std::stop_token& st, const Frame& frame)
     const auto endsHold = [this, &frame] { return _endsHold(frame.content); };
     const auto stale = [this, &frame] { return display_.isCleared() || _overlayFor(frame) != painted_; };
     std::unique_lock lk(mtx_);
+    auto armedNight = painted_.nightEnd;
     while (true)
     {
         auto wake = due();
@@ -360,9 +361,13 @@ void DisplayImageLoop::_hold(const std::stop_token& st, const Frame& frame)
         if (st.stop_requested() || endsHold() || (!wiped && !overlay && Clock::now() >= due()))
             return;
 
-        if (const auto now = _overlayFor(frame); now.nightEnd && now.nightEnd != painted_.nightEnd)
+        if (const auto night = _overlayFor(frame).nightEnd; night != armedNight)
         {
-            logger_->info("Holding {} for the night", frame.path.string());
+            if (night)
+                logger_->info("Holding {} for the night", frame.path.string());
+            else
+                logger_->info("Night hold called off, {} changes on the regular interval", frame.path.string());
+            armedNight = night;
             _armNextChange();
         }
         const auto refreshAllowedIn = std::chrono::seconds(display_.secondsUntilRefreshReady());

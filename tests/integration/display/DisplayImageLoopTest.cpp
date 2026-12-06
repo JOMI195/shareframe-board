@@ -558,3 +558,29 @@ TEST_F(DisplayImageLoopTest, ANightHoldBadgesTheHeldPictureAndKeepsItUntilMornin
     EXPECT_EQ(panel().value("refresh", ""), "full") << "the daily clear leaves no ghost of a partial refresh";
     EXPECT_EQ(shownBuffer(), badged);
 }
+
+TEST_F(DisplayImageLoopTest, CallingOffANightHoldRemovesTheBadgeAndResumesTheInterval)
+{
+    cfg.display.boldFontPath = std::string(SHAREFRAME_ASSETS_DIR) + "/font/DejaVuSans-Bold.ttf";
+    settings.setDisplayInterval(1);
+    settings.setShowSender(false);
+    const auto picture = db.dir() / "user.jpg";
+    std::filesystem::copy_file(std::string(SHAREFRAME_ASSETS_DIR) + "/image/default/sample_2.jpg", picture);
+    repo.save({42, "alice", picture, std::time(nullptr) + 3600});
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_r(&now, &local);
+    settings.setNightMode(true, local.tm_hour, (local.tm_hour + 2) % 24, 3600, NightStyle::Hold);
+    start();
+    ASSERT_TRUE(waitFor([&] { return source() == picture.string(); }));
+    const auto shown = seq();
+    std::this_thread::sleep_for(1500ms);
+    ASSERT_EQ(seq(), shown) << "held past the day interval";
+
+    bus.publish<Topic::UPDATE_NIGHT_MODE>({false, local.tm_hour, (local.tm_hour + 2) % 24, 3600, NightStyle::Hold});
+    ASSERT_TRUE(waitFor([&] { return seq() == shown + 1; }));
+    EXPECT_EQ(panel().value("refresh", ""), "partial");
+    EXPECT_EQ(shownBuffer(), PhotoRenderer::render(picture));
+    EXPECT_TRUE(waitFor([&] { return seq() == shown + 2; }, 3000ms)) << "still held until the old night end";
+    EXPECT_EQ(panel().value("refresh", ""), "full");
+}

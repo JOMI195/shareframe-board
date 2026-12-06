@@ -95,7 +95,8 @@ private:
     /// Keeps the frame up until the armed change is due or something ends its turn. Repaints
     /// it once the refresh interval allows if the daily clear wiped it or a sign or badge came,
     /// went or changed before then; those alone are a partial refresh. A night hold starting
-    /// meanwhile keeps the frame up until the night ends.
+    /// meanwhile keeps the frame up until the night ends; one called off goes back to the
+    /// regular interval.
     void _hold(const std::stop_token& st, const Frame& frame);
     /// Call under lock.
     [[nodiscard]] bool _endsHold(slideshow::Content held) const;
