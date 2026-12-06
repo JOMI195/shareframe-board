@@ -157,3 +157,28 @@ TEST(RuntimeSettings, BlankNightReportsWhenItNextStartsOrEnds)
     EXPECT_EQ(s.nightState(), NightState::Slower);
     EXPECT_EQ(s.secsUntilNightBlankChange(), -1);
 }
+
+TEST(RuntimeSettings, HoldingNightReportsWhenItNextStarts)
+{
+    TestDb db;
+    SettingsRepository repo(db.get());
+    RuntimeSettings s(repo, config());
+
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_r(&now, &local);
+    const int hour = local.tm_hour;
+
+    s.setNightMode(true, (hour + 2) % 24, (hour + 3) % 24, 600, NightStyle::Hold);
+    EXPECT_GT(s.secsUntilNightHoldStart(), 3600);
+    EXPECT_LE(s.secsUntilNightHoldStart(), 2 * 3600);
+
+    s.setNightMode(true, hour, (hour + 2) % 24, 600, NightStyle::Hold);
+    EXPECT_EQ(s.secsUntilNightHoldStart(), -1) << "already holding";
+
+    s.setNightMode(true, (hour + 2) % 24, (hour + 3) % 24, 600, NightStyle::Pause);
+    EXPECT_EQ(s.secsUntilNightHoldStart(), -1);
+
+    s.setNightMode(false, (hour + 2) % 24, (hour + 3) % 24, 600, NightStyle::Hold);
+    EXPECT_EQ(s.secsUntilNightHoldStart(), -1);
+}

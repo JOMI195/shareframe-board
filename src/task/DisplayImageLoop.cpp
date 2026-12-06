@@ -294,15 +294,28 @@ bool DisplayImageLoop::_paint(const Frame& frame, const std::stop_token& st)
     return display_.displayBuffer(buffer, frame.path.string(), st);
 }
 
+DisplayImageLoop::Overlay DisplayImageLoop::_overlayFor(const Frame& frame) const
+{
+    Overlay overlay{.offline = offline_, .sender = !frame.sender.empty() && settings_.isShowSender()};
+    if (settings_.nightState() == NightState::Hold)
+        overlay.nightEnd = settings_.getNightEndHour();
+    return overlay;
+}
+
 std::vector<uint8_t> DisplayImageLoop::_render(const Frame& frame, const bool newNoteSpot)
 {
     auto buffer = PhotoRenderer::render(frame.path);
     if (buffer.empty())
         return buffer;
-    const bool nightHold = settings_.nightState() == NightState::Hold;
-    if (nightHold)
+    Overlay overlay;
     {
-        const auto text = panel_badge::nightText(settings_.getNightEndHour());
+        std::lock_guard lk(mtx_);
+        overlay = _overlayFor(frame);
+        painted_ = overlay;
+    }
+    if (overlay.nightEnd)
+    {
+        const auto text = panel_badge::nightText(*overlay.nightEnd);
         logger_->info("Holding for the night, drawing badge \"{}\"", text);
         panel_badge::draw(buffer, cfg_.display.boldFontPath, text, panel_badge::Corner::BottomRight);
     }
@@ -313,22 +326,17 @@ std::vector<uint8_t> DisplayImageLoop::_render(const Frame& frame, const bool ne
             panel_badge::drawAt(buffer, cfg_.display.boldFontPath, note, *lastNote_);
         else
         {
-            std::vector avoid{panel_badge::wifiOffArea()};
-            if (nightHold)
-                avoid.push_back(panel_badge::area(panel_badge::Corner::BottomRight));
+            // The night badge may come later without moving the note.
+            std::vector avoid{panel_badge::wifiOffArea(), panel_badge::area(panel_badge::Corner::BottomRight)};
             if (lastNote_)
                 avoid.push_back(*lastNote_);
             if (const auto spot = panel_badge::drawAnywhere(buffer, cfg_.display.boldFontPath, note, noteRng_, avoid))
                 lastNote_ = spot;
         }
     }
-    if (!frame.sender.empty() && settings_.isShowSender())
+    if (overlay.sender)
         panel_badge::draw(buffer, cfg_.display.boldFontPath, frame.sender, panel_badge::Corner::TopRight);
-    {
-        std::lock_guard lk(mtx_);
-        paintedOffline_ = offline_;
-    }
-    if (paintedOffline_)
+    if (overlay.offline)
         panel_badge::drawWifiOff(buffer);
     return buffer;
 }
@@ -337,20 +345,28 @@ void DisplayImageLoop::_hold(const std::stop_token& st, const Frame& frame)
 {
     using Clock = std::chrono::steady_clock;
     using std::chrono::milliseconds;
-    const Clock::time_point due{milliseconds(nextChangeAtMs_.load())};
+    const auto due = [this] { return Clock::time_point{milliseconds(nextChangeAtMs_.load())}; };
     const auto endsHold = [this, &frame] { return _endsHold(frame.content); };
-    const auto stale = [this] { return display_.isCleared() || offline_ != paintedOffline_; };
+    const auto stale = [this, &frame] { return display_.isCleared() || _overlayFor(frame) != painted_; };
     std::unique_lock lk(mtx_);
     while (true)
     {
-        cv_.wait_until(lk, st, due, [&] { return endsHold() || requests_.panelWiped || requests_.overlayChanged; });
+        auto wake = due();
+        if (const int toNight = settings_.secsUntilNightHoldStart(); toNight >= 0)
+            wake = std::min(wake, Clock::now() + std::chrono::seconds(toNight));
+        cv_.wait_until(lk, st, wake, [&] { return endsHold() || requests_.panelWiped || requests_.overlayChanged; });
         const bool wiped = std::exchange(requests_.panelWiped, false);
         const bool overlay = std::exchange(requests_.overlayChanged, false);
-        if (!(wiped || overlay) || st.stop_requested() || endsHold())
+        if (st.stop_requested() || endsHold() || (!wiped && !overlay && Clock::now() >= due()))
             return;
 
+        if (const auto now = _overlayFor(frame); now.nightEnd && now.nightEnd != painted_.nightEnd)
+        {
+            logger_->info("Holding {} for the night", frame.path.string());
+            _armNextChange();
+        }
         const auto refreshAllowedIn = std::chrono::seconds(display_.secondsUntilRefreshReady());
-        const auto nextDueIn = std::chrono::duration_cast<milliseconds>(due - Clock::now());
+        const auto nextDueIn = std::chrono::duration_cast<milliseconds>(due() - Clock::now());
         const auto response = slideshow::onFrameStale(stale(), milliseconds(refreshAllowedIn).count(),
                                                       nextDueIn.count());
         if (response == slideshow::StaleResponse::LeaveToNext)
@@ -363,7 +379,7 @@ void DisplayImageLoop::_hold(const std::stop_token& st, const Frame& frame)
             continue;
 
         const bool blank = display_.isCleared();
-        const char* why = blank ? "after the daily clear" : "for the Wi-Fi sign";
+        const char* why = blank ? "after the daily clear" : "for its badges";
         phase_.moveTo(Phase::Painting);
         lk.unlock();
         const auto buffer = _render(frame, blank);
@@ -462,9 +478,12 @@ void DisplayImageLoop::_onUpdateInterval(const UpdateDisplayIntervalEvent& evt) 
     settings_.setDisplayInterval(evt.intervalSecs);
 }
 
-void DisplayImageLoop::_onUpdateNightMode(const UpdateNightModeEvent& evt) const
+void DisplayImageLoop::_onUpdateNightMode(const UpdateNightModeEvent& evt)
 {
     settings_.setNightMode(evt.enabled, evt.startHour, evt.endHour, evt.intervalSecs, evt.style);
+    std::lock_guard lk(mtx_);
+    requests_.overlayChanged = true;
+    cv_.notify_one();
 }
 
 void DisplayImageLoop::_onUpdatePlaybackOrder(const UpdatePlaybackOrderEvent& evt) const
@@ -472,9 +491,12 @@ void DisplayImageLoop::_onUpdatePlaybackOrder(const UpdatePlaybackOrderEvent& ev
     settings_.setPlaybackOrder(evt.mode, evt.customOrder);
 }
 
-void DisplayImageLoop::_onUpdateCustomization(const UpdateCustomizationEvent& evt) const
+void DisplayImageLoop::_onUpdateCustomization(const UpdateCustomizationEvent& evt)
 {
     settings_.setShowSender(evt.showSender);
+    std::lock_guard lk(mtx_);
+    requests_.overlayChanged = true;
+    cv_.notify_one();
 }
 
 void DisplayImageLoop::_onSetSlideshowActive(const SetSlideshowActiveEvent& evt)

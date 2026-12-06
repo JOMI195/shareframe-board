@@ -237,6 +237,15 @@ int RuntimeSettings::secsUntilNightBlankChange() const
     return _secsUntilNightStart();
 }
 
+int RuntimeSettings::secsUntilNightHoldStart() const
+{
+    std::lock_guard lk(mtx_);
+    if (!nightModeEnabled_ || nightStyle_ != NightStyle::Hold)
+        return -1;
+    const int untilStart = _secsUntilNightStart();
+    return untilStart > 0 ? untilStart : -1;
+}
+
 int RuntimeSettings::getEffectiveInterval() const
 {
     std::lock_guard lk(mtx_);
