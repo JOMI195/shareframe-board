@@ -1,7 +1,7 @@
 option(ENABLE_EPD_HARDWARE "Build with e-Paper display hardware support" OFF)
 
-add_library(panel_soft_start STATIC panel_soft_start.c)
-target_include_directories(panel_soft_start PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+add_library(panel_power STATIC panel_power.c)
+target_include_directories(panel_power PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 if(ENABLE_EPD_HARDWARE)
     add_library(waveshare_epd STATIC
@@ -19,7 +19,7 @@ if(ENABLE_EPD_HARDWARE)
     find_library(LGPIO_LIBRARY lgpio REQUIRED)
     find_path(LGPIO_INCLUDE_DIR lgpio.h REQUIRED)
     target_include_directories(waveshare_epd PRIVATE ${LGPIO_INCLUDE_DIR})
-    target_link_libraries(waveshare_epd PUBLIC ${LGPIO_LIBRARY} PRIVATE panel_soft_start)
+    target_link_libraries(waveshare_epd PUBLIC ${LGPIO_LIBRARY} PRIVATE panel_power)
 else()
     add_library(waveshare_epd INTERFACE)
     target_include_directories(waveshare_epd INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})

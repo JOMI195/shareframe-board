@@ -28,7 +28,7 @@
 #
 ******************************************************************************/
 #include "DEV_Config.h"
-#include "panel_soft_start.h"
+#include "panel_power.h"
 #include <time.h>
 
 #if USE_LGPIO_LIB
@@ -308,11 +308,6 @@ static int DEV_Detect_Platform(void)
 
 
 #if defined(RPI) && defined(USE_LGPIO_LIB)
-static void set_panel_power(int level)
-{
-    DEV_Digital_Write(EPD_PWR_PIN, level);
-}
-
 static void busy_wait_us(unsigned us)
 {
     struct timespec start, now;
@@ -347,16 +342,17 @@ void DEV_GPIO_Init(void)
 	DEV_GPIO_Mode(EPD_RST_PIN, 1);
 	DEV_GPIO_Mode(EPD_DC_PIN, 1);
 	DEV_GPIO_Mode(EPD_CS_PIN, 1);
-	DEV_GPIO_Mode(EPD_PWR_PIN, 1);
     // DEV_GPIO_Mode(EPD_MOSI_PIN, 0);
 	// DEV_GPIO_Mode(EPD_SCLK_PIN, 1);
 
 	DEV_Digital_Write(EPD_CS_PIN, 1);
 #if defined(RPI) && defined(USE_LGPIO_LIB)
-    panel_soft_start(set_panel_power, busy_wait_us);
-#else
-    DEV_Digital_Write(EPD_PWR_PIN, 1);
+    if (panel_power_on("/sys/class/pwm/pwmchip0", busy_wait_us))
+        return;
+    printf("panel power: no PWM channel, switching on at once\n");
 #endif
+    DEV_GPIO_Mode(EPD_PWR_PIN, 1);
+    DEV_Digital_Write(EPD_PWR_PIN, 1);
     
 }
 
