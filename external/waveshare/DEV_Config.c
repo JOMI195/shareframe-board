@@ -28,6 +28,8 @@
 #
 ******************************************************************************/
 #include "DEV_Config.h"
+#include "panel_soft_start.h"
+#include <time.h>
 
 #if USE_LGPIO_LIB
 int GPIO_Handle;
@@ -305,6 +307,22 @@ static int DEV_Detect_Platform(void)
 
 
 
+#if defined(RPI) && defined(USE_LGPIO_LIB)
+static void set_panel_power(int level)
+{
+    DEV_Digital_Write(EPD_PWR_PIN, level);
+}
+
+static void busy_wait_us(unsigned us)
+{
+    struct timespec start, now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    do
+        clock_gettime(CLOCK_MONOTONIC, &now);
+    while ((now.tv_sec - start.tv_sec) * 1000000L + (now.tv_nsec - start.tv_nsec) / 1000L < (long)us);
+}
+#endif
+
 void DEV_GPIO_Init(void)
 {
 #ifdef RPI
@@ -329,19 +347,16 @@ void DEV_GPIO_Init(void)
 	DEV_GPIO_Mode(EPD_RST_PIN, 1);
 	DEV_GPIO_Mode(EPD_DC_PIN, 1);
 	DEV_GPIO_Mode(EPD_CS_PIN, 1);
-#if defined(RPI) && defined(USE_LGPIO_LIB)
-    // The boot settings already power the panel: claim the pin high, a low in between would cut it.
-    int rc = lgGpioClaimOutput(GPIO_Handle, LFLAGS, EPD_PWR_PIN, LG_HIGH);
-    if (rc < 0)
-        printf("lgGpioClaim pin %d (out) FAILED: %d (%s)\n", EPD_PWR_PIN, rc, lguErrorText(rc));
-#else
-    DEV_GPIO_Mode(EPD_PWR_PIN, 1);
-#endif
+	DEV_GPIO_Mode(EPD_PWR_PIN, 1);
     // DEV_GPIO_Mode(EPD_MOSI_PIN, 0);
 	// DEV_GPIO_Mode(EPD_SCLK_PIN, 1);
 
 	DEV_Digital_Write(EPD_CS_PIN, 1);
+#if defined(RPI) && defined(USE_LGPIO_LIB)
+    panel_soft_start(set_panel_power, busy_wait_us);
+#else
     DEV_Digital_Write(EPD_PWR_PIN, 1);
+#endif
     
 }
 

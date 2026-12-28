@@ -19,7 +19,7 @@ target_link_libraries(shareframe-test-support PUBLIC
 
 file(GLOB_RECURSE UNIT_TEST_SOURCES CONFIGURE_DEPENDS unit/*.cpp)
 add_executable(shareframe-unit-tests ${UNIT_TEST_SOURCES})
-target_link_libraries(shareframe-unit-tests PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,shareframe-test-support>)
+target_link_libraries(shareframe-unit-tests PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,shareframe-test-support> panel_soft_start)
 gtest_discover_tests(shareframe-unit-tests PROPERTIES LABELS unit DISCOVERY_TIMEOUT 30)
 
 file(GLOB_RECURSE INTEGRATION_TEST_SOURCES CONFIGURE_DEPENDS integration/*.cpp)

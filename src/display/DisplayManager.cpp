@@ -416,6 +416,8 @@ bool DisplayManager::_hwInit(const bool partial)
         _logger->error("DEV_Module_Init failed");
         return false;
     }
+    if (_power.state() == PanelPower::Off)
+        pmsg("panel power is on", "init");
     _power.moveTo(PanelPower::Awake);
     const auto t0 = std::chrono::steady_clock::now();
     if ((partial ? EPD_7IN5_V2_Init_Part() : EPD_7IN5_V2_Init()) != 0)
