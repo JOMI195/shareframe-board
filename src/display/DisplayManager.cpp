@@ -19,7 +19,7 @@ int64_t nowUnix()
 }
 
 #ifdef EPD_HARDWARE_ENABLED
-// pstore keeps this across a warm reset; it names the refresh a reset hit.
+// pstore keeps this across a warm reset; it names the panel step a reset hit.
 void pmsg(const std::string& what, const std::string& source)
 {
     std::ofstream out("/dev/pmsg0");
@@ -407,6 +407,8 @@ nlohmann::json DisplayManager::healthSnapshot() const
 bool DisplayManager::_hwInit(const bool partial)
 {
 #ifdef EPD_HARDWARE_ENABLED
+    if (_power.state() == PanelPower::Off)
+        pmsg("panel power on", "init");
     if (_power.state() == PanelPower::Off && DEV_Module_Init() != 0)
     {
         _metrics.increment("epd_poweron_fail_total");

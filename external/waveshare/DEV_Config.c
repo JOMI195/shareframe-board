@@ -329,7 +329,14 @@ void DEV_GPIO_Init(void)
 	DEV_GPIO_Mode(EPD_RST_PIN, 1);
 	DEV_GPIO_Mode(EPD_DC_PIN, 1);
 	DEV_GPIO_Mode(EPD_CS_PIN, 1);
+#if defined(RPI) && defined(USE_LGPIO_LIB)
+    // The boot settings already power the panel: claim the pin high, a low in between would cut it.
+    int rc = lgGpioClaimOutput(GPIO_Handle, LFLAGS, EPD_PWR_PIN, LG_HIGH);
+    if (rc < 0)
+        printf("lgGpioClaim pin %d (out) FAILED: %d (%s)\n", EPD_PWR_PIN, rc, lguErrorText(rc));
+#else
     DEV_GPIO_Mode(EPD_PWR_PIN, 1);
+#endif
     // DEV_GPIO_Mode(EPD_MOSI_PIN, 0);
 	// DEV_GPIO_Mode(EPD_SCLK_PIN, 1);
 
