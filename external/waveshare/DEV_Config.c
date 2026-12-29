@@ -28,6 +28,8 @@
 #
 ******************************************************************************/
 #include "DEV_Config.h"
+#include "panel_power.h"
+#include <time.h>
 
 #if USE_LGPIO_LIB
 int GPIO_Handle;
@@ -305,6 +307,17 @@ static int DEV_Detect_Platform(void)
 
 
 
+#if defined(RPI) && defined(USE_LGPIO_LIB)
+static void busy_wait_us(unsigned us)
+{
+    struct timespec start, now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    do
+        clock_gettime(CLOCK_MONOTONIC, &now);
+    while ((now.tv_sec - start.tv_sec) * 1000000L + (now.tv_nsec - start.tv_nsec) / 1000L < (long)us);
+}
+#endif
+
 void DEV_GPIO_Init(void)
 {
 #ifdef RPI
@@ -329,11 +342,16 @@ void DEV_GPIO_Init(void)
 	DEV_GPIO_Mode(EPD_RST_PIN, 1);
 	DEV_GPIO_Mode(EPD_DC_PIN, 1);
 	DEV_GPIO_Mode(EPD_CS_PIN, 1);
-    DEV_GPIO_Mode(EPD_PWR_PIN, 1);
     // DEV_GPIO_Mode(EPD_MOSI_PIN, 0);
 	// DEV_GPIO_Mode(EPD_SCLK_PIN, 1);
 
 	DEV_Digital_Write(EPD_CS_PIN, 1);
+#if defined(RPI) && defined(USE_LGPIO_LIB)
+    if (panel_power_on("/sys/class/pwm/pwmchip0", busy_wait_us))
+        return;
+    printf("panel power: no PWM channel, switching on at once\n");
+#endif
+    DEV_GPIO_Mode(EPD_PWR_PIN, 1);
     DEV_Digital_Write(EPD_PWR_PIN, 1);
     
 }
